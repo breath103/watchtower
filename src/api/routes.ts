@@ -10,6 +10,7 @@ import { createApiKey } from "../services/api-keys.js";
 import type { Auth } from "../services/auth.js";
 import type { LogFiles } from "../services/log-files.js";
 import type { ClipService } from "../services/clips.js";
+import type { LiveStreams } from "../services/live-streams.js";
 import type { ConnectionPool } from "../services/pool.js";
 import type { StorageHub } from "../services/storage-hub.js";
 import type { ThumbnailService } from "../services/thumbnails.js";
@@ -23,6 +24,7 @@ import {
   filterCameras,
   jsonQuery,
   jsonSchemaOf,
+  liveLimitReached,
   mergeConfig,
   publicCamera,
   publicJob,
@@ -43,6 +45,7 @@ export interface ApiDeps {
   startedAt: number;
   logger: Logger;
   logFiles: LogFiles;
+  liveStreams: LiveStreams;
 }
 
 const routes = <const T extends RouteDef[]>(...defs: T): T => defs;
@@ -50,7 +53,7 @@ const routes = <const T extends RouteDef[]>(...defs: T): T => defs;
 const wizardBody = { connector: z.string(), connection: z.unknown() };
 
 export function apiRoutes(deps: ApiDeps) {
-  const { auth, db, registry, pool, timeline, clips, thumbnails, hub, startedAt, logger, logFiles } = deps;
+  const { auth, db, registry, pool, timeline, clips, thumbnails, hub, startedAt, logger, logFiles, liveStreams } = deps;
   const openCamera = cameraOpener(db, pool);
   const listStorages = () => db.listStorages().map(record => ({ ...record, config: redactSecrets(record.config) }));
 
@@ -522,6 +525,18 @@ export function apiRoutes(deps: ApiDeps) {
             .map(camera => publicCamera(camera, configs.get(camera.id), tagsOf(camera.id))),
         }));
         return { nvrs: filterCameras(nvrs, query.filter) };
+      },
+    }),
+
+    route("/api/v1/cameras/:id/streams/live", "POST", {
+      handler: ({ params }) => {
+        const { camera } = openCamera(params.id, "live", undefined);
+        if (liveStreams.full) throw liveLimitReached(liveStreams.max);
+        const { token, expiresAt } = liveStreams.issue(camera.id);
+        return {
+          url: `/api/v1/cameras/${encodeURIComponent(camera.id)}/streams/live?token=${token}`,
+          expiresAt,
+        };
       },
     })
   );

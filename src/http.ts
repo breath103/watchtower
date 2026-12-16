@@ -3,11 +3,12 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { type Context, Hono } from "hono";
+import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { stream } from "hono/streaming";
 import { ZodError, z } from "zod";
 
-import { cameraOpener, checkClipRange, clipQuery } from "./api/helpers.js";
+import { cameraOpener, checkClipRange, clipQuery, liveLimitReached } from "./api/helpers.js";
 import { mount } from "./api/route.js";
 import { type ApiDeps, apiRoutes } from "./api/routes.js";
 import { ClipCache, clipCacheKey } from "./clip-cache.js";
@@ -96,7 +97,7 @@ function levelForStatus(status: number): LogLevel {
 }
 
 export function createApp(opts: ApiDeps & { cache: ClipCache }): Hono {
-  const { auth, db, pool, clips, cache, hub, logger } = opts;
+  const { auth, db, pool, clips, cache, hub, logger, liveStreams } = opts;
   const app = new Hono();
   const openCamera = cameraOpener(db, pool);
 
@@ -133,13 +134,17 @@ export function createApp(opts: ApiDeps & { cache: ClipCache }): Hono {
     });
   });
 
+  app.use("/api/v1/*", cors({ exposeHeaders: ["X-Codec", "X-Codec-String"] }));
+
   const PUBLIC = new Set(["/api/session", "/api/login", "/api/logout"]);
   app.use("/api/*", (c, next) =>
     PUBLIC.has(c.req.path) || c.req.path.startsWith("/api/v1/") ? next() : auth.required(c, next)
   );
 
-  app.get("/api/live/:cameraId", async c => {
-    const { camera, conn, stream: chosen } = openCamera(c.req.param("cameraId"), "live", c.req.query("stream"));
+  const serveLive = async (c: Context, cameraId: string): Promise<Response> => {
+    const { camera, conn, stream: chosen } = openCamera(cameraId, "live", c.req.query("stream"));
+    const release = liveStreams.acquire();
+    if (!release) throw liveLimitReached(liveStreams.max);
     const subscription = conn.subscribeLive(camera.id, { stream: chosen });
     let live: PackagedStream;
     try {
@@ -150,6 +155,7 @@ export function createApp(opts: ApiDeps & { cache: ClipCache }): Hono {
       });
     } catch (error) {
       subscription.stop();
+      release();
       throw error;
     }
     c.header("Content-Type", "video/mp4");
@@ -161,9 +167,12 @@ export function createApp(opts: ApiDeps & { cache: ClipCache }): Hono {
         for await (const chunk of chunks(live.readable)) await sink.write(chunk);
       } finally {
         live.stop();
+        release();
       }
     });
-  });
+  };
+
+  app.get("/api/live/:cameraId", c => serveLive(c, c.req.param("cameraId")));
 
   app.get("/api/clips/stream", async c => {
     const query = z.object(clipQuery).parse(c.req.query());
@@ -268,6 +277,16 @@ export function createApp(opts: ApiDeps & { cache: ClipCache }): Hono {
       "Content-Type": "image/jpeg",
       "Cache-Control": "public, max-age=31536000, immutable",
     });
+  });
+
+  // Authorized by its single-use token instead of an API key, so a player can open it directly; it must be
+  // registered before requireApiKey, which would otherwise answer first.
+  app.get("/api/v1/cameras/:id/streams/live", c => {
+    if (liveStreams.full) throw liveLimitReached(liveStreams.max);
+    if (!liveStreams.redeem(c.req.query("token"), c.req.param("id"))) {
+      throw new HTTPException(401, { message: "stream token missing, invalid, expired or already used" });
+    }
+    return serveLive(c, c.req.param("id"));
   });
 
   app.use("/api/v1/*", requireApiKey(db));
