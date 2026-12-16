@@ -7,7 +7,7 @@ import { tagSchema } from "../core/types.js";
 import type { Registry } from "../core/registry.js";
 import { type Database, DEFAULT_THUMBNAIL_FREQUENCY_S } from "../db/index.js";
 import { createApiKey } from "../services/api-keys.js";
-import type { Auth } from "../services/auth.js";
+import { type Auth, clientAddress } from "../services/auth.js";
 import type { LogFiles } from "../services/log-files.js";
 import type { ClipService } from "../services/clips.js";
 import type { ConnectionPool } from "../services/pool.js";
@@ -62,11 +62,30 @@ export function apiRoutes(deps: ApiDeps) {
     route("/api/login", "POST", {
       body: { username: z.string(), password: z.string() },
       handler: async ({ c, body }) => {
+        const client = clientAddress(c);
+        const retryAfterS = auth.loginLimit.retryAfterS(client);
+        if (retryAfterS !== null) {
+          logger.log({ level: "warn", message: "login throttled", client, retryAfterS });
+          throw new HTTPException(429, {
+            res: c.json(
+              {
+                error: {
+                  code: "too_many_attempts",
+                  message: `too many failed sign-ins; try again in ${Math.ceil(retryAfterS / 60)} min`,
+                },
+              },
+              429,
+              { "Retry-After": String(retryAfterS) }
+            ),
+          });
+        }
         if (!auth.matches(body.username, body.password)) {
+          auth.loginLimit.fail(client);
           await new Promise(resolve => setTimeout(resolve, 500));
-          logger.log({ level: "warn", message: "login failed", username: body.username });
+          logger.log({ level: "warn", message: "login failed", username: body.username, client });
           throw new HTTPException(401, { message: "wrong username or password" });
         }
+        auth.loginLimit.succeed(client);
         await auth.signIn(c);
         return { ok: true };
       },
