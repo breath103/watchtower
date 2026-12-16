@@ -3,6 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 
 import type { Database } from "../db/index.js";
+import { LoginLimit } from "./login-limit.js";
 
 const COOKIE = "wt_session";
 const TTL_S = 30 * 24 * 60 * 60;
@@ -26,6 +27,7 @@ export function createAuth(db: Database, admin: { username: string; password: st
 
   return {
     signedIn,
+    loginLimit: new LoginLimit(),
     matches: (username: string, password: string): boolean =>
       [same(username, admin.username), same(password, admin.password)].every(Boolean),
     signIn: (c: Context): Promise<void> =>
@@ -49,3 +51,8 @@ export function createAuth(db: Database, admin: { username: string; password: st
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+
+// Watchtower listens on localhost behind a reverse proxy, which appends the address it accepted the connection from
+// as the last X-Forwarded-For entry; earlier entries are whatever the client sent.
+export const clientAddress = (c: Context): string =>
+  c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
