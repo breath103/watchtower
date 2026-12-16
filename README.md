@@ -86,6 +86,25 @@ await watchtower("/api/v1/cameras", "GET", {
 
 A wrong path, a missing param or a wrong field type is a compile error. Keep `skipLibCheck` on.
 
+### Live video
+
+A player can't send your API key, so live video takes two steps:
+
+1. Your backend asks for a stream URL with the key:
+
+   ```ts
+   const { url, expiresAt } = await watchtower("/api/v1/cameras/:id/streams/live", "POST", { params: { id } });
+   // url: "/api/v1/cameras/<id>/streams/live?token=…"
+   ```
+
+2. The browser plays `BASE_URL + url` directly, with no key. The token works once, within 60 seconds. The response is
+   fragmented MP4 (`X-Codec: h264 | hevc`, plus `X-Codec-String` for Media Source Extensions). Add `&transcode=h264`
+   when the browser can't decode H.265, and `&stream=<id>` to pick a stream other than the connector's first.
+
+The stream runs until the player disconnects. Watchtower serves a limited number of live streams at a time, the web
+UI's included; past that, both calls answer `429`. A spent, expired or wrong-camera token answers `401`. `/api/v1/*`
+allows cross-origin requests.
+
 <details>
 <summary>The <code>watchtower()</code> helper used above</summary>
 

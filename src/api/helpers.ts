@@ -20,6 +20,9 @@ export interface JsonObjectSchema {
 
 export const jsonSchemaOf = (schema: z.ZodType): JsonObjectSchema => z.toJSONSchema(schema) as JsonObjectSchema;
 
+export const liveLimitReached = (max: number): HTTPException =>
+  new HTTPException(429, { message: `live stream limit reached: ${max} at a time` });
+
 export const clipQuery = {
   camera: z.string(),
   start: z.coerce.number().int(),

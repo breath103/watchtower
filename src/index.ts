@@ -10,6 +10,7 @@ import { Database } from "./db/index.js";
 import { createApp } from "./http.js";
 import { createAuth } from "./services/auth.js";
 import { ClipService } from "./services/clips.js";
+import { LiveStreams } from "./services/live-streams.js";
 import { LogFiles } from "./services/log-files.js";
 import { ConnectionPool } from "./services/pool.js";
 import { StorageHub } from "./services/storage-hub.js";
@@ -17,6 +18,7 @@ import { ThumbnailService } from "./services/thumbnails.js";
 import { TimelineService } from "./services/timeline.js";
 
 const LOG_RETENTION_DAYS = 7;
+const MAX_LIVE_STREAMS = 1;
 const LOG_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 async function main(): Promise<void> {
@@ -81,6 +83,7 @@ async function main(): Promise<void> {
     startedAt,
     logger,
     logFiles,
+    liveStreams: new LiveStreams(MAX_LIVE_STREAMS),
   });
 
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
