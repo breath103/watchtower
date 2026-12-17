@@ -14,7 +14,14 @@ import { type ApiDeps, apiRoutes } from "./api/routes.js";
 import { ClipCache, clipCacheKey } from "./clip-cache.js";
 import type { LogLevel } from "./core/logger.js";
 import { requireApiKey } from "./services/api-keys.js";
-import { type ClipPumpInfo, type PackagedStream, startClipFmp4, startLiveFmp4 } from "./services/media.js";
+import {
+  type ClipPumpInfo,
+  LiveSourceError,
+  type LiveSourceFailure,
+  type PackagedStream,
+  startClipFmp4,
+  startLiveFmp4,
+} from "./services/media.js";
 
 type ClipCacheWriter = Awaited<ReturnType<ClipCache["begin"]>>;
 
@@ -95,6 +102,12 @@ function levelForStatus(status: number): LogLevel {
   if (status >= 400) return "warn";
   return "info";
 }
+
+const LIVE_FAILURE_STATUS: Record<LiveSourceFailure, 502 | 504> = {
+  live_unreachable: 502,
+  live_source_closed: 502,
+  live_no_video: 504,
+};
 
 export function createApp(opts: ApiDeps & { cache: ClipCache }): Hono {
   const { auth, db, pool, clips, cache, hub, logger, liveStreams } = opts;
@@ -296,6 +309,10 @@ export function createApp(opts: ApiDeps & { cache: ClipCache }): Hono {
     if (error instanceof HTTPException) {
       if (error.res) return error.getResponse();
       return c.json({ error: { code: "http_error", message: error.message } }, error.status);
+    }
+    if (error instanceof LiveSourceError) {
+      requestLogger.log({ level: "warn", message: "live start failed", path: c.req.path, code: error.code });
+      return c.json({ error: { code: error.code, message: error.message } }, LIVE_FAILURE_STATUS[error.code]);
     }
     if (error instanceof ZodError) {
       return c.json({ error: { code: "bad_request", message: z.prettifyError(error) } }, 400);

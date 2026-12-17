@@ -102,8 +102,10 @@ A player can't send your API key, so live video takes two steps:
    when the browser can't decode H.265, and `&stream=<id>` to pick a stream other than the connector's first.
 
 The stream runs until the player disconnects. Watchtower serves a limited number of live streams at a time, the web
-UI's included; past that, both calls answer `429`. A spent, expired or wrong-camera token answers `401`. `/api/v1/*`
-allows cross-origin requests.
+UI's included; past that, both calls answer `429`. A spent, expired or wrong-camera token answers `401`. When the
+camera itself can't deliver video, the GET answers `502` (`live_unreachable`: the NVR can't be reached;
+`live_source_closed`: the camera dropped the connection) or `504` (`live_no_video`: no video within 10 seconds);
+retrying right away rarely helps. `/api/v1/*` allows cross-origin requests.
 
 <details>
 <summary>The <code>watchtower()</code> helper used above</summary>

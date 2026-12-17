@@ -30,6 +30,17 @@ export interface ClipPumpInfo extends PackagedStream {
   done: Promise<boolean>;
 }
 
+export type LiveSourceFailure = "live_unreachable" | "live_source_closed" | "live_no_video";
+
+export class LiveSourceError extends Error {
+  constructor(
+    readonly code: LiveSourceFailure,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 const FIRST_KEYFRAME_TIMEOUT_MS = 10_000;
 const QUIET_FRAME_TIMEOUT_MS = 15_000;
 const OPEN_TIMEOUT_MS = 20_000;
@@ -114,7 +125,14 @@ export async function startLiveFmp4(
   sub: VideoSubscription,
   opts: { transcode?: boolean; signal?: AbortSignal; logger: Logger }
 ): Promise<PackagedStream> {
-  await openWithin(sub);
+  try {
+    await openWithin(sub);
+  } catch (error) {
+    throw new LiveSourceError(
+      "live_unreachable",
+      `couldn't reach the camera: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
   const pull = new FramePull(sub.frames);
   let stopped = false;
   let ffmpeg: ChildProcessWithoutNullStreams | null = null;
@@ -137,10 +155,12 @@ export async function startLiveFmp4(
     const deadline = Date.now() + FIRST_KEYFRAME_TIMEOUT_MS;
     while (first === null) {
       const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error("timed out waiting for the first live keyframe");
+      if (remaining <= 0) throw new LiveSourceError("live_no_video", "camera sent no video within 10s");
       const frame = await pull.next(remaining);
       if (frame === null) {
-        if (pull.terminated || pull.stopped) throw new Error("live connection closed before first keyframe");
+        if (pull.terminated || pull.stopped) {
+          throw new LiveSourceError("live_source_closed", "camera closed the live connection before sending video");
+        }
         continue;
       }
       if (frame.kind === "header") {
